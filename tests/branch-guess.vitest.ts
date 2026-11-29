@@ -149,7 +149,8 @@ describe("a hostile working directory cannot freeze the browser", () => {
   // A FIFO blocks a plain readFileSync forever, and a synchronous hang cannot be timed out from inside the test:
   // run the guess in a child process and require it to return.
   const guessInChild = (cwd: string) => {
-    const r = spawnSync("node_modules/.bin/tsx", ["-e", `import { guessBranch } from "./src/sessions/branch.ts"; console.log(String(guessBranch(${JSON.stringify(cwd)}, 0)))`], { timeout: 20_000, encoding: "utf8" });
+    // `--import tsx`, not the tsx CLI: the CLI opens a socket under TMPDIR, whose path can be too long.
+    const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `import { guessBranch } from "./src/sessions/branch.ts"; console.log(String(guessBranch(${JSON.stringify(cwd)}, 0)))`], { timeout: 20_000, encoding: "utf8" });
     return { hung: r.error !== undefined, out: r.stdout.trim() };
   };
 

@@ -26,8 +26,9 @@ Fixtures are generated in code and fake secrets are assembled at runtime, so the
 holds a real-looking credential in a source file.
 
 Each test run works in one temporary folder, `overshare-test-XXXXXX` under your temp directory, and removes it
-when it ends ([`tests/global-setup.ts`](../tests/global-setup.ts)). Tests can create folders with `tmpdir()`
-without cleaning them up themselves. A run that is killed leaves its folder behind; it is safe to delete.
+when Vitest exits ([`tests/global-setup.ts`](../tests/global-setup.ts)); in watch mode, reruns share it. Tests
+can create folders with `tmpdir()` without cleaning them up themselves. A run that is killed leaves its folder
+behind; it is safe to delete.
 
 `tests/redact-properties.vitest.ts` holds property-based tests ([fast-check](https://fast-check.dev)) for
 redaction: invariants checked on generated input rather than hand-picked examples. Each runs 100

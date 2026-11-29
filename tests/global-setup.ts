@@ -3,9 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * Gives each run one temporary folder, `overshare-test-XXXXXX`, and removes it afterwards. Workers and the
- * processes they spawn inherit `TMPDIR`, so every `tmpdir()` in the suite lands inside it. A run that is killed
- * leaves only that folder behind.
+ * Gives each Vitest process one temporary folder, `overshare-test-XXXXXX`, and removes it when Vitest exits.
+ * Workers inherit `TMPDIR`, so their `tmpdir()` lands inside it, as does that of a child process given their
+ * environment. A child given its own environment without `TMPDIR` uses the system default (tsx keeps its cache
+ * there). A run that is killed leaves the folder behind.
  */
 export default function setup() {
   const previous = process.env.TMPDIR;

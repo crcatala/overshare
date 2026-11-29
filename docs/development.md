@@ -25,6 +25,10 @@ npm run test:package             # pack the npm tarball, install it, and run the
 Fixtures are generated in code and fake secrets are assembled at runtime, so the test suite never
 holds a real-looking credential in a source file.
 
+Each test run works in one temporary folder, `overshare-test-XXXXXX` under your temp directory, and removes it
+when it ends ([`tests/global-setup.ts`](../tests/global-setup.ts)). Tests can create folders with `tmpdir()`
+without cleaning them up themselves. A run that is killed leaves its folder behind; it is safe to delete.
+
 `tests/redact-properties.vitest.ts` holds property-based tests ([fast-check](https://fast-check.dev)) for
 redaction: invariants checked on generated input rather than hand-picked examples. Each runs 100
 cases in `npm test`; search longer locally with

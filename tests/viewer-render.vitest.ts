@@ -859,7 +859,11 @@ describe("turn cards", () => {
     const rows = Array.from(card.querySelectorAll<HTMLElement>(".tc-wf-row"));
     expect(rows.map((r) => [r.querySelector(".cb-ctx")!.textContent, r.querySelector(".cb-what")!.textContent])).toEqual([["+405", "you"], ["+6.0k", "Read ×2"], ["→", "reply"]]);
     const piece = (i: number) => rows[i]!.querySelector<HTMLElement>(".tc-piece")!.style;
-    expect([piece(0).left, piece(1).left]).toEqual(["0%", `${(405 / 6_408) * 100}%`]);
+    expect(piece(0).left).toBe("0%");
+    const offset = piece(1).left;
+    // CSSOM can round fractional percentages when it serializes inline styles.
+    expect(offset).toMatch(/^\d+(\.\d+)?%$/);
+    expect(parseFloat(offset)).toBeCloseTo((405 / 6_408) * 100, 5);
     rows[1]!.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
     expect(card.querySelector(".tc-wf")!.classList.contains("is-lit")).toBe(true);
     expect(Array.from(card.querySelectorAll(".tc-grp.lit"), (g) => (g as HTMLElement).dataset.src)).toEqual(["0-0"]);
@@ -946,7 +950,10 @@ describe("turn cards", () => {
     openCall(rail, 0);
     expect(flow()).toEqual(["in", "", "+405", "from your prompt, with the previous turn's last reply", "out", "", "+6.0k", "its output and results, into call 2"]);
     const fills = Array.from(document.querySelectorAll<HTMLElement>(".tc-io-fill"), (f) => f.style.width);
-    expect(fills).toEqual([`${(405 / 6_003) * 100}%`, "100%"]);
+    expect(fills).toHaveLength(2);
+    expect(fills[0]).toMatch(/^\d+(\.\d+)?%$/);
+    expect(parseFloat(fills[0]!)).toBeCloseTo((405 / 6_003) * 100, 5);
+    expect(fills[1]).toBe("100%");
     openCall(rail, 1);
     expect(flow()).toEqual(["in", "", "+6.0k", "from Read ×2 src/a.ts · src/b.ts · call 1", "out", "", "→", "its reply goes into the next turn"]);
     // "from" goes to the step it names.

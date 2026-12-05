@@ -81,6 +81,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Haiku 5.5 (with its long-context tier) and Claude Fable 5.2 now get an estimated cost instead of a partial `$X+`
   total, and Claude Sonnet 5.5 cache reads are priced at $0.10 per million instead of $0.20, so its estimates go
   down. Shares made before keep the cost they were made with.
+- The price table keeps models that models.dev stops listing once their provider retires them (Claude Sonnet 4.5,
+  GPT-4, o1, o3-mini, o4-mini and others) at their last price, so older sessions on them still get an estimated
+  cost. Gemini 2.5 Pro stays at $1.25 / $10 per million (with its long-context tier above 200k), what Google billed
+  before it began routing gemini-2.5-pro calls to Gemini 3.8 Flash on 2026-12-01, so older sessions keep their
+  cost; calls made since are overestimated.
 
 ## [0.5.0] - 2026-11-08
 

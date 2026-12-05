@@ -3,7 +3,7 @@ import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { crossCheck, diffTables, fromModelsDev, parseTable, renderPrBody, renderTable, shadowedSupplements } from "../scripts/prices.ts";
+import { applyOverrides, crossCheck, diffTables, fromModelsDev, parseTable, readTable, renderPrBody, renderTable, retainRetired, RETIRED_MARKER, shadowedSupplements } from "../scripts/prices.ts";
 import { ANTHROPIC_PRICES, GOOGLE_PRICES, OPENAI_PRICES } from "../src/pricing-data.js";
 import { SUPPLEMENTAL_PRICES } from "../src/pricing.js";
 
@@ -103,9 +103,50 @@ describe("generated table", () => {
     expect(diffTables(before, after)).toEqual({
       added: ["new"],
       removed: ["gone"],
+      retired: [],
+      relisted: [],
       changed: [{ id: "a", fields: { cacheRead: [0.2, 0.1], tiers: [[], after.a.tiers] } }],
     });
-    expect(diffTables(after, after)).toEqual({ added: [], removed: [], changed: [] });
+    expect(diffTables(after, after)).toEqual({ added: [], removed: [], retired: [], relisted: [], changed: [] });
+    // Retired: only the newly retired are named; one listed again is named once it is.
+    const both = { ...after, gone: before.gone };
+    expect(diffTables(both, both, { before: ["gone"], after: ["gone", "new"] })).toMatchObject({ retired: ["new"], relisted: [] });
+    expect(diffTables(both, both, { before: ["gone"], after: [] })).toMatchObject({ retired: [], relisted: ["gone"] });
+  });
+
+  it("keeps a model models.dev stops listing at its last price, after the marker line, and reads it back", () => {
+    const p = (input: number) => ({ input, output: 5, cacheRead: 0.1, cacheWrite: 1.25 });
+    const committed = { "claude-old-1": p(3), "claude-new-1": p(1), "gpt-old-1": p(2) };
+    const listed = { "claude-new-1": p(0.5), "claude-newer-1": p(2) };
+    const kept = retainRetired(committed, listed);
+    expect(kept.retired).toEqual(["claude-old-1", "gpt-old-1"]);
+    // models.dev's price wins for what it lists; the committed one is kept for the rest.
+    expect(kept.prices).toEqual({ "claude-new-1": p(0.5), "claude-newer-1": p(2), "claude-old-1": p(3), "gpt-old-1": p(2) });
+
+    const text = renderTable({ snapshot: "2026-12-01", ...kept });
+    const anthropic = text.slice(text.indexOf("ANTHROPIC_PRICES"), text.indexOf("OPENAI_PRICES"));
+    expect(anthropic.split("\n").slice(1, 5)).toEqual([`  "claude-new-1": { input: 0.5, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },`, `  "claude-newer-1": { input: 2, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },`, RETIRED_MARKER, `  "claude-old-1": { input: 3, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },`]);
+    expect(readTable(text)).toEqual({ prices: kept.prices, retired: ["claude-old-1", "gpt-old-1"] });
+    // A table with nothing retired has no marker, so it renders as before.
+    expect(renderTable({ snapshot: "2026-12-01", prices: listed })).not.toContain(RETIRED_MARKER);
+  });
+
+  it("puts a hand-set price in place of models.dev's or a retired one's, and says when it can go", () => {
+    const p = (input: number) => ({ input, output: 5, cacheRead: 0.1, cacheWrite: 1.25 });
+    const o = (input: number) => ({ price: p(input), reason: "wrong", source: "https://example.invalid/pricing" });
+    const listed = { "gemini-a": p(1), "gemini-b": p(2) };
+    // gemini-old and gemini-older are retired (kept from the committed table); gemini-older already has its override.
+    const committed = { "gemini-a": p(1), "gemini-old": p(4), "gemini-older": p(6) };
+    const kept = retainRetired(committed, listed);
+    const r = applyOverrides(kept.prices, { "gemini-a": o(9), "gemini-b": o(2), "gemini-old": o(5), "gemini-older": o(6), "gemini-gone": o(3) }, { listed, committed });
+    expect(r.prices).toEqual({ "gemini-a": p(9), "gemini-b": p(2), "gemini-old": p(5), "gemini-older": p(6) });
+    expect(r.notes.map(({ id, modelsDev, status }) => ({ id, modelsDev, status }))).toEqual([
+      { id: "gemini-a", modelsDev: p(1), status: "applied" },
+      { id: "gemini-b", modelsDev: p(2), status: "agrees" },
+      { id: "gemini-gone", modelsDev: undefined, status: "unused" },
+      { id: "gemini-old", modelsDev: undefined, status: "applied" },
+      { id: "gemini-older", modelsDev: undefined, status: "kept" },
+    ]);
   });
 
   it("refuses ids that would shadow a hand-kept price with different numbers", () => {
@@ -194,16 +235,18 @@ describe("LiteLLM cross-check", () => {
 
 describe("bot PR body", () => {
   const { prices, snapshot } = fromModelsDev(modelsDev());
-  const base = { snapshot, prices, added: [] as string[], removed: [] as string[], changed: [] as { id: string; fields: Record<string, [unknown, unknown]> }[], crossCheck: crossCheck(prices, litellm()) };
-  const opts = { tests: "pass" as const, runUrl: "https://example.invalid/runs/1", base: "main" };
+  const base = { snapshot, prices, added: [] as string[], removed: [] as string[], retired: [] as string[], relisted: [] as string[], overrides: [] as ReturnType<typeof applyOverrides>["notes"], changed: [] as { id: string; fields: Record<string, [unknown, unknown]> }[], crossCheck: crossCheck(prices, litellm()) };
+  const opts = { tests: "pass" as const, runUrl: "https://example.invalid/runs/1", base: "main", dates: { opened: "2026-11-23", changed: "2026-11-26", checked: "2026-12-04" } };
 
   it("lists every added, changed and removed model with its rates and tiers", () => {
     const body = renderPrBody({ ...base, added: ["claude-haiku-5-5"], changed: [{ id: "claude-sonnet-5-5", fields: { cacheRead: [0.2, 0.1] } }], removed: ["claude-old-1"] }, opts);
+    expect(body.startsWith("**Last checked 2026-12-04** by [this run](https://example.invalid/runs/1) · prices last changed 2026-11-26 · opened 2026-11-23\n")).toBe(true);
     expect(body).toContain("snapshot **2026-10-07**");
     expect(body).toContain("| `claude-haiku-5-5` | added | $0.1 / $0.5 / $0.01 / $0.125 | above 100k: $0.5 / $2.5 / $0.05 / $0.625 |");
     expect(body).toContain("| `claude-sonnet-5-5` | cacheRead $0.2 → $0.1 | $2 / $10 / $0.1 / $2.5 |  |");
     expect(body).toContain("| `claude-old-1` | removed | | |");
     expect(body).toContain("No disagreements.");
+    expect(body).not.toContain("Hand-set prices");
     expect(body).toContain("[this run](https://example.invalid/runs/1)");
     expect(body).toContain("base `main`");
     expect(body).not.toContain("WARNING");
@@ -217,8 +260,30 @@ describe("bot PR body", () => {
     expect(body).toContain("**2 disagreements**");
     expect(body).toContain("| `claude-opus-5-5` | cacheRead | $0.2 | $0.3 |");
     expect(body).toContain("| `claude-opus-5-5` | output | $20 | not listed |");
-    expect(body).toContain("Only in models.dev: `claude-new-1`");
+    expect(body).toContain("Only in the table: `claude-new-1`");
+    expect(body).toContain("(the table's price is used; check the provider's pricing page before merging)");
+    expect(body).toContain("| model | field | table | LiteLLM |");
     expect(renderPrBody({ ...base, crossCheck: null, crossCheckError: "HTTP 503" }, opts)).toContain("Skipped: HTTP 503");
+  });
+
+  it("names retired models with the price kept, and every hand-set price with what models.dev says", () => {
+    const wrong = { ...prices["gemini-4-neon"]!, input: 0.5 };
+    const overrides = [
+      { id: "gemini-4-neon", modelsDev: wrong, price: prices["gemini-4-neon"]!, reason: "models.dev is wrong", source: "https://example.invalid/pricing", status: "applied" as const },
+      { id: "gemini-retired", price: prices["gemini-4-neon"]!, reason: "kept price was wrong", source: "https://example.invalid/pricing", status: "applied" as const },
+      { id: "gemini-2.5-pro", modelsDev: prices["gemini-2.5-pro"]!, price: prices["gemini-2.5-pro"]!, reason: "fixed upstream", source: "https://example.invalid/pricing", status: "agrees" as const },
+      { id: "gemini-kept", price: prices["gemini-4-neon"]!, reason: "kept", source: "https://example.invalid/pricing", status: "kept" as const },
+      { id: "gemini-gone", price: prices["gemini-4-neon"]!, reason: "gone", source: "https://example.invalid/pricing", status: "unused" as const },
+    ];
+    const body = renderPrBody({ ...base, retired: ["claude-opus-5-5"], relisted: ["gpt-5-pro"], overrides }, opts);
+    expect(body).toContain("| `claude-opus-5-5` | no longer on models.dev: last price kept | $4 / $20 / $0.2 / $5 |  |");
+    expect(body).toContain("| `gpt-5-pro` | listed by models.dev again |");
+    expect(body).toContain("### Hand-set prices");
+    expect(body).toContain("| `gemini-4-neon` | $0.5 / $15 / $0.15 / $3 | $3 / $15 / $0.15 / $3 | models.dev is wrong ([source](https://example.invalid/pricing)) |");
+    expect(body).toContain("`gemini-2.5-pro`: models.dev now gives the same price. Remove its entry from `scripts/price-overrides.ts`.");
+    expect(body).toContain("| `gemini-retired` | not listed | $3 / $15 / $0.15 / $3 | kept price was wrong ([source](https://example.invalid/pricing)) |");
+    expect(body).toContain("`gemini-kept`: models.dev no longer lists it, and the table keeps this price without the override. Remove its entry");
+    expect(body).toContain("`gemini-gone`: it is in neither models.dev nor the table, so the override does nothing");
   });
 });
 
@@ -234,16 +299,21 @@ describe("update-prices CLI (saved sources, no network)", () => {
     expect(stale.status, stale.stderr).toBe(1);
     expect(stale.stderr).toContain("run `npm run update:prices`");
     const summary = JSON.parse(readFileSync(join(dir, "summary.json"), "utf8"));
-    // The fixture lists 3 of the committed table's models, so the rest read as removed.
-    expect(summary).toMatchObject({ snapshot: "2026-10-07", upToDate: false, added: [], crossCheck: { disagreements: [] } });
-    expect(Object.keys(summary.prices)).toEqual(["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "gemini-2.5-pro", "gemini-4-neon", "gpt-5-pro", "gpt-6.1-sol"]);
-    expect(summary.removed).toContain("claude-fable-5");
+    // The fixture lists only a few of the committed table's models: the rest are retired at their committed prices,
+    // never removed.
+    expect(summary).toMatchObject({ snapshot: "2026-10-07", upToDate: false, added: [], removed: [], crossCheck: { disagreements: [] } });
+    expect(summary.retired).toContain("claude-fable-5");
+    expect(Object.keys(summary.prices).sort()).toEqual(Object.keys({ ...ANTHROPIC_PRICES, ...OPENAI_PRICES, ...GOOGLE_PRICES }).sort());
+    expect(summary.prices["claude-fable-5"]).toEqual(ANTHROPIC_PRICES["claude-fable-5"]);
+    // The saved models.dev gives gemini-2.5-pro its real price, so the override is reported as no longer needed.
+    expect(summary.overrides).toContainEqual(expect.objectContaining({ id: "gemini-2.5-pro", status: "agrees" }));
 
     expect(run(table).status).toBe(0);
     const written = readFileSync(table, "utf8");
     const check = run(table, "--check", "--json", "-");
     expect(check.status, check.stderr).toBe(0);
-    expect(JSON.parse(check.stdout)).toMatchObject({ upToDate: true, added: [], removed: [], changed: [] });
+    // The retired models are read back as already retired, so they are not reported again.
+    expect(JSON.parse(check.stdout)).toMatchObject({ upToDate: true, added: [], removed: [], retired: [], relisted: [], changed: [] });
     expect(run(table).status).toBe(0);
     expect(readFileSync(table, "utf8")).toBe(written);
   });

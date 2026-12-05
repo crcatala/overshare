@@ -24,6 +24,8 @@ interface Summary {
   upToDate: boolean;
   added: string[];
   removed: string[];
+  retired?: string[];
+  relisted?: string[];
   changed: { id: string; fields: Record<string, [unknown, unknown]> }[];
 }
 
@@ -56,6 +58,8 @@ export function pricePreflight(opts: { refresh?: boolean; env?: NodeJS.ProcessEn
   const parts = [
     ...s.added.map((id) => `${id} added`),
     ...s.changed.map((c) => `${c.id} ${Object.entries(c.fields).map(([k, [a, b]]) => (k === "tiers" ? "tiers changed" : `${k} ${a} -> ${b}`)).join(", ")}`),
+    ...(s.retired ?? []).map((id) => `${id} no longer on models.dev (last price kept)`),
+    ...(s.relisted ?? []).map((id) => `${id} on models.dev again`),
     ...s.removed.map((id) => `${id} removed`),
   ];
   return {

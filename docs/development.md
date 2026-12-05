@@ -318,6 +318,21 @@ Claude Code, Codex and Antigravity transcripts record tokens, not cost, so overs
   `openai` and `gemini` (`gemini/<id>`) entries. Base rates, tier rates and, for Claude, the 1-hour cache write
   (2x input) are compared and every disagreement is printed, along with models only one source lists. A
   disagreement never fails the run: both sources are community-kept and either can lag, so a person decides.
+- **Retired models are kept:** models.dev lists what can be called today, and drops a model from its provider's
+  entry once the provider shuts it down (a deprecated model it still lists, with `status: "deprecated"`). Old
+  transcripts keep naming such models, so the generator never removes one: a model the committed table has and
+  models.dev no longer lists keeps its committed price, after the line *No longer listed by models.dev* at the end
+  of its provider's table. It moves back up if models.dev lists it again. To drop one on purpose, delete its line.
+  Any id that stops coming out of the converter is kept this way, whatever the reason: also a model models.dev
+  renamed or lost the price of, or one a change to the family filters leaves out. A retired `-latest` alias keeps
+  the price of the model it last pointed at. Check the bot PR's retired list for these.
+- **Overrides:** `scripts/price-overrides.ts` holds prices set by hand instead of models.dev's, each with the
+  reason and the provider page it comes from: a price models.dev gets wrong, or one that is right for calls made
+  today but not for older sessions, since the table has one price per model whatever the date of the call. Today
+  that is `gemini-2.5-pro`: since 2026-12-01 Google routes its calls to `gemini-3.8-flash` and bills Flash rates,
+  which models.dev lists, while the sessions before were billed the Pro rates the override keeps. The generator
+  applies overrides to retired models too. The bot's PR lists each override next to models.dev's price, and says
+  to remove one once it changes nothing: models.dev agrees, or the model is retired and the table keeps its price.
 - **Hand-kept:** `SUPPLEMENTAL_PRICES` in `src/pricing.ts`, for models neither source lists (older Claude models)
   or models.dev lacks (the Codex variants such as `gpt-5.1-codex`). The generator refuses to write an id that
   would shadow one of them with different prices.
@@ -330,7 +345,7 @@ Nothing else is needed (no pi or Claude Code install), only network access:
 ```bash
 npm run update:prices                          # fetch both sources and rewrite the table
 npm run update:prices -- --check               # exit 1 if the committed table differs from models.dev
-npm run update:prices -- --json summary.json   # also write added/changed/removed models and disagreements as JSON
+npm run update:prices -- --json summary.json   # also write added/changed/retired models, overrides and disagreements as JSON
 npm run update:prices -- --from api.json --litellm litellm.json   # use saved copies instead of fetching
 npm run update:prices -- --no-cross-check      # skip LiteLLM
 ```
@@ -343,11 +358,16 @@ fetched. A failed LiteLLM fetch is reported and skipped.
 
 `.github/workflows/update-prices.yml` keeps the table current without anyone remembering to. It runs
 on Mondays and Thursdays (06:17 UTC) and on demand, and keeps **exactly one PR** open, titled
-`chore(prices): update model price table`, from the branch `bot/update-prices` (`scripts/price-bot.sh`):
+`chore(prices): update model price table (checked <date>)`, from the branch `bot/update-prices`
+(`scripts/price-bot.sh`). Each run updates the date in the title and the first line of the body:
+when the PR was last checked, when its prices last changed, and when it was opened. The bot rebuilds its
+commit on the base and pushes it again whenever the base moves, so the date the prices last changed is kept on a
+`Prices-Changed:` line in that commit's message and carried over while the table stays the same.
 
 - The source differs from the committed table: it regenerates the table, runs typecheck, build and
   tests, force-pushes `bot/update-prices` and opens the PR or updates the open one. The body lists
-  added, changed and removed models, the LiteLLM disagreements, the snapshot date and how to verify.
+  added, changed and newly retired models, the hand-set prices, the LiteLLM disagreements, the snapshot
+  date and how to verify.
   If typecheck or tests fail with the new table, the PR is still opened, marked failing at the top.
 - The source matches the committed table (it reverted, or the PR was merged): it closes the open PR
   and deletes the branch.

@@ -131,15 +131,21 @@ describe("generated table", () => {
     expect(renderTable({ snapshot: "2026-12-01", prices: listed })).not.toContain(RETIRED_MARKER);
   });
 
-  it("puts a hand-set price in place of models.dev's, and says when it can go", () => {
+  it("puts a hand-set price in place of models.dev's or a retired one's, and says when it can go", () => {
     const p = (input: number) => ({ input, output: 5, cacheRead: 0.1, cacheWrite: 1.25 });
     const o = (input: number) => ({ price: p(input), reason: "wrong", source: "https://example.invalid/pricing" });
-    const r = applyOverrides({ "gemini-a": p(1), "gemini-b": p(2) }, { "gemini-a": o(9), "gemini-b": o(2), "gemini-gone": o(3) });
-    expect(r.prices).toEqual({ "gemini-a": p(9), "gemini-b": p(2) });
-    expect(r.notes.map(({ id, modelsDev, agrees }) => ({ id, modelsDev, agrees }))).toEqual([
-      { id: "gemini-a", modelsDev: p(1), agrees: false },
-      { id: "gemini-b", modelsDev: p(2), agrees: true },
-      { id: "gemini-gone", modelsDev: undefined, agrees: false },
+    const listed = { "gemini-a": p(1), "gemini-b": p(2) };
+    // gemini-old and gemini-older are retired (kept from the committed table); gemini-older already has its override.
+    const committed = { "gemini-a": p(1), "gemini-old": p(4), "gemini-older": p(6) };
+    const kept = retainRetired(committed, listed);
+    const r = applyOverrides(kept.prices, { "gemini-a": o(9), "gemini-b": o(2), "gemini-old": o(5), "gemini-older": o(6), "gemini-gone": o(3) }, { listed, committed });
+    expect(r.prices).toEqual({ "gemini-a": p(9), "gemini-b": p(2), "gemini-old": p(5), "gemini-older": p(6) });
+    expect(r.notes.map(({ id, modelsDev, status }) => ({ id, modelsDev, status }))).toEqual([
+      { id: "gemini-a", modelsDev: p(1), status: "applied" },
+      { id: "gemini-b", modelsDev: p(2), status: "agrees" },
+      { id: "gemini-gone", modelsDev: undefined, status: "unused" },
+      { id: "gemini-old", modelsDev: undefined, status: "applied" },
+      { id: "gemini-older", modelsDev: undefined, status: "kept" },
     ]);
   });
 
@@ -254,16 +260,20 @@ describe("bot PR body", () => {
     expect(body).toContain("**2 disagreements**");
     expect(body).toContain("| `claude-opus-5-5` | cacheRead | $0.2 | $0.3 |");
     expect(body).toContain("| `claude-opus-5-5` | output | $20 | not listed |");
-    expect(body).toContain("Only in models.dev: `claude-new-1`");
+    expect(body).toContain("Only in the table: `claude-new-1`");
+    expect(body).toContain("(the table's price is used; check the provider's pricing page before merging)");
+    expect(body).toContain("| model | field | table | LiteLLM |");
     expect(renderPrBody({ ...base, crossCheck: null, crossCheckError: "HTTP 503" }, opts)).toContain("Skipped: HTTP 503");
   });
 
   it("names retired models with the price kept, and every hand-set price with what models.dev says", () => {
     const wrong = { ...prices["gemini-4-neon"]!, input: 0.5 };
     const overrides = [
-      { id: "gemini-4-neon", modelsDev: wrong, price: prices["gemini-4-neon"]!, reason: "models.dev is wrong", source: "https://example.invalid/pricing", agrees: false },
-      { id: "gemini-2.5-pro", modelsDev: prices["gemini-2.5-pro"]!, price: prices["gemini-2.5-pro"]!, reason: "fixed upstream", source: "https://example.invalid/pricing", agrees: true },
-      { id: "gemini-gone", price: prices["gemini-4-neon"]!, reason: "gone", source: "https://example.invalid/pricing", agrees: false },
+      { id: "gemini-4-neon", modelsDev: wrong, price: prices["gemini-4-neon"]!, reason: "models.dev is wrong", source: "https://example.invalid/pricing", status: "applied" as const },
+      { id: "gemini-retired", price: prices["gemini-4-neon"]!, reason: "kept price was wrong", source: "https://example.invalid/pricing", status: "applied" as const },
+      { id: "gemini-2.5-pro", modelsDev: prices["gemini-2.5-pro"]!, price: prices["gemini-2.5-pro"]!, reason: "fixed upstream", source: "https://example.invalid/pricing", status: "agrees" as const },
+      { id: "gemini-kept", price: prices["gemini-4-neon"]!, reason: "kept", source: "https://example.invalid/pricing", status: "kept" as const },
+      { id: "gemini-gone", price: prices["gemini-4-neon"]!, reason: "gone", source: "https://example.invalid/pricing", status: "unused" as const },
     ];
     const body = renderPrBody({ ...base, retired: ["claude-opus-5-5"], relisted: ["gpt-5-pro"], overrides }, opts);
     expect(body).toContain("| `claude-opus-5-5` | no longer on models.dev: last price kept | $4 / $20 / $0.2 / $5 |  |");
@@ -271,7 +281,9 @@ describe("bot PR body", () => {
     expect(body).toContain("### Hand-set prices");
     expect(body).toContain("| `gemini-4-neon` | $0.5 / $15 / $0.15 / $3 | $3 / $15 / $0.15 / $3 | models.dev is wrong ([source](https://example.invalid/pricing)) |");
     expect(body).toContain("`gemini-2.5-pro`: models.dev now gives the same price. Remove its entry from `scripts/price-overrides.ts`.");
-    expect(body).toContain("`gemini-gone`: models.dev no longer lists it, so its last price is kept anyway. Remove its entry");
+    expect(body).toContain("| `gemini-retired` | not listed | $3 / $15 / $0.15 / $3 | kept price was wrong ([source](https://example.invalid/pricing)) |");
+    expect(body).toContain("`gemini-kept`: models.dev no longer lists it, and the table keeps this price without the override. Remove its entry");
+    expect(body).toContain("`gemini-gone`: it is in neither models.dev nor the table, so the override does nothing");
   });
 });
 
@@ -294,7 +306,7 @@ describe("update-prices CLI (saved sources, no network)", () => {
     expect(Object.keys(summary.prices).sort()).toEqual(Object.keys({ ...ANTHROPIC_PRICES, ...OPENAI_PRICES, ...GOOGLE_PRICES }).sort());
     expect(summary.prices["claude-fable-5"]).toEqual(ANTHROPIC_PRICES["claude-fable-5"]);
     // The saved models.dev gives gemini-2.5-pro its real price, so the override is reported as no longer needed.
-    expect(summary.overrides).toContainEqual(expect.objectContaining({ id: "gemini-2.5-pro", agrees: true }));
+    expect(summary.overrides).toContainEqual(expect.objectContaining({ id: "gemini-2.5-pro", status: "agrees" }));
 
     expect(run(table).status).toBe(0);
     const written = readFileSync(table, "utf8");

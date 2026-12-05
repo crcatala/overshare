@@ -129,6 +129,7 @@ describe("price bot", { timeout: 60_000 }, () => {
     const sha = t.remoteBranch();
     expect(git(t.work, "show", `${sha}:src/pricing-data.ts`)).toBe(FRESH_TABLE.trimEnd());
     expect(git(t.work, "log", "--format=%an|%s", "-1", sha)).toBe("github-actions[bot]|chore(prices): update model price table");
+    expect(git(t.work, "log", "--format=%B", "-1", sha)).toMatch(/^Prices-Changed: 2026-11-23$/m);
     expect(git(t.work, "rev-parse", `${sha}^`)).toBe(git(t.work, "rev-parse", "origin/main"));
     // The PR and the push use the bot token; nothing else does.
     expect(t.read().calls.filter((c) => c.args[0] === "pr").every((c) => c.token === "bot-token")).toBe(true);
@@ -142,6 +143,22 @@ describe("price bot", { timeout: 60_000 }, () => {
     const updated = t.read().prs[0]!;
     expect(updated.title).toBe("chore(prices): update model price table (checked 2026-12-04)");
     expect(updated.body!.split("\n")[0]).toBe("**Last checked 2026-12-04** by [this run](https://example.invalid/runs/1) · prices last changed 2026-11-23 · opened 2026-11-23");
+
+    // The base moves with no price change (a dependency update): the branch is rebuilt on it and pushed, but the
+    // prices did not change, so neither does that date.
+    git(t.work, "checkout", "-q", "main");
+    writeFileSync(join(t.work, "README.md"), "unrelated\n");
+    git(t.work, "add", "README.md");
+    git(t.work, "commit", "-q", "-m", "unrelated change");
+    git(t.work, "push", "-q", "origin", "main");
+    const rebased = t.bot("run", { TODAY: "2026-12-05" });
+    expect(rebased.status, rebased.stderr).toBe(0);
+    expect(t.remoteBranch()).not.toBe(sha);
+    expect(t.read().prs[0]!.body!.split("\n")[0]).toBe("**Last checked 2026-12-05** by [this run](https://example.invalid/runs/1) · prices last changed 2026-11-23 · opened 2026-11-23");
+    // And it carries over to the next run, which reads it from the rebuilt commit.
+    const again = t.bot("run", { TODAY: "2026-12-06" });
+    expect(again.status, again.stderr).toBe(0);
+    expect(t.read().prs[0]!.body!.split("\n")[0]).toContain("prices last changed 2026-11-23");
 
     // New prices: pushed, so the changed date moves too.
     writeFileSync(join(t.dir, "fresh.ts"), FRESH_TABLE.replace("cacheRead: 0.1,", "cacheRead: 0.15,"));

@@ -110,7 +110,7 @@ const entry = (p: ModelPrice) => (p.tiers?.length ? `{ ${rates(p)}, tiers: [${p.
 const TABLE_NAMES: Record<PriceProvider, string> = { anthropic: "ANTHROPIC_PRICES", openai: "OPENAI_PRICES", google: "GOOGLE_PRICES" };
 
 /** The line in each generated table after which come the models models.dev no longer lists (`Snapshot.retired`). */
-export const RETIRED_MARKER = "  // No longer listed by models.dev: the last price it gave, kept so older sessions stay priced.";
+export const RETIRED_MARKER = "  // No longer listed by models.dev: the price this table last had, kept so older sessions stay priced.";
 
 /** The text of src/pricing-data.ts. Deterministic: the same snapshot always gives the same bytes. */
 export function renderTable({ prices, snapshot, retired = [] }: Snapshot): string {
@@ -172,6 +172,10 @@ export function readTable(text: string): { prices: PriceTable; retired: string[]
  * The table with every model the committed one has and models.dev no longer lists, at its committed price. models.dev
  * describes what can be called today and drops a model once its provider shuts it down, but transcripts keep naming
  * it, and an unpriced call shows no cost at all. `retired` names those models (listed again once models.dev does).
+ *
+ * Whatever the reason an id stops coming out of `fromModelsDev`, it is kept: also a model models.dev renamed or lost
+ * the `cost` of, or one a change to the family filters leaves out. A retired `-latest` alias keeps the price of the
+ * model it last pointed at. Deleting its line from the table drops one on purpose.
  */
 export function retainRetired(committed: PriceTable, prices: PriceTable): { prices: PriceTable; retired: string[] } {
   const retired = Object.keys(committed).filter((id) => !(id in prices)).sort();
@@ -183,29 +187,50 @@ export function retainRetired(committed: PriceTable, prices: PriceTable): { pric
 /** One hand-set price, as the bot's PR reports it. */
 export interface OverrideNote {
   id: string;
-  /** models.dev's price; absent when models.dev does not list the model (the override is then unused). */
+  /** models.dev's price; absent when models.dev does not list the model. */
   modelsDev?: ModelPrice;
   price: ModelPrice;
   reason: string;
   source: string;
-  /** models.dev gives the same price: the override can go. */
-  agrees: boolean;
+  /**
+   * - `applied`: it replaces a different price, models.dev's or (for a retired model) the one the table had.
+   * - `agrees`: models.dev gives the same price, so the override can go.
+   * - `kept`: models.dev no longer lists the model and the table already keeps this price, so the override can go.
+   * - `unused`: the model is in neither models.dev nor the table (one models.dev never listed belongs in
+   *   `SUPPLEMENTAL_PRICES`), so the override does nothing.
+   */
+  status: "applied" | "agrees" | "kept" | "unused";
 }
 
 /**
- * models.dev's table with the hand-set prices in place of its own, for the models it lists. A model it does not list
- * keeps no override (it is retired at its last price instead), and is reported so the entry can be removed.
+ * The table with the hand-set prices in place, for every model in it: the ones models.dev lists and the retired ones
+ * (`retainRetired` runs first). `listed` is models.dev's table and `committed` the table before this run, which tell
+ * whether an override still changes anything.
  */
-export function applyOverrides(prices: PriceTable, overrides: Record<string, PriceOverride>): { prices: PriceTable; notes: OverrideNote[] } {
-  const out: PriceTable = { ...prices };
+export function applyOverrides(table: PriceTable, overrides: Record<string, PriceOverride>, sources: { listed: PriceTable; committed: PriceTable }): { prices: PriceTable; notes: OverrideNote[] } {
+  const out: PriceTable = { ...table };
   const notes: OverrideNote[] = [];
   for (const id of Object.keys(overrides).sort()) {
     const o = overrides[id]!;
-    const listed = prices[id];
-    if (listed) out[id] = o.price;
-    notes.push({ id, ...(listed ? { modelsDev: listed } : {}), price: o.price, reason: o.reason, source: o.source, agrees: !!listed && samePrice(listed, o.price) });
+    const listed = sources.listed[id];
+    const before = sources.committed[id];
+    let status: OverrideNote["status"];
+    if (!(id in table)) status = "unused";
+    else if (listed) status = samePrice(listed, o.price) ? "agrees" : "applied";
+    else status = before && samePrice(before, o.price) ? "kept" : "applied";
+    if (id in table) out[id] = o.price;
+    notes.push({ id, ...(listed ? { modelsDev: listed } : {}), price: o.price, reason: o.reason, source: o.source, status });
   }
   return { prices: out, notes };
+}
+
+/** What the generator and the bot's PR say about a hand-set price that no longer changes anything. */
+export function overrideAdvice(o: OverrideNote): string | undefined {
+  const remove = "Remove its entry from `scripts/price-overrides.ts`.";
+  if (o.status === "agrees") return `models.dev now gives the same price. ${remove}`;
+  if (o.status === "kept") return `models.dev no longer lists it, and the table keeps this price without the override. ${remove}`;
+  if (o.status === "unused") return `it is in neither models.dev nor the table, so the override does nothing (a model models.dev never listed belongs in \`SUPPLEMENTAL_PRICES\`). ${remove}`;
+  return undefined;
 }
 
 const sameTiers = (a: ModelPrice, b: ModelPrice) => JSON.stringify(a.tiers ?? []) === JSON.stringify(b.tiers ?? []);
@@ -213,7 +238,7 @@ const samePrice = (a: ModelPrice, b: ModelPrice) => RATE_KEYS.every((k) => a[k] 
 
 export interface TableDiff {
   added: string[];
-  /** Gone from the table: only by hand, since a model models.dev drops is retired instead. */
+  /** Gone from the table. Never from the generator, which keeps every committed model (`retainRetired`). */
   removed: string[];
   /** Newly no longer listed by models.dev, so kept at the price the table had. */
   retired: string[];
@@ -276,7 +301,7 @@ export interface Disagreement {
 }
 export interface CrossCheck {
   disagreements: Disagreement[];
-  /** Ids only one source lists (informational: LiteLLM keeps dated aliases and models models.dev dropped). */
+  /** Ids only one side lists (informational: LiteLLM keeps dated aliases, and models models.dev dropped). */
   onlyOurs: string[];
   onlyLitellm: string[];
 }
@@ -399,18 +424,15 @@ export function renderPrBody(s: PrBodySummary, opts: { tests: "pass" | "fail"; r
   if (rows.length) lines.push("| model | change | now | long-context tiers |", "| --- | --- | --- | --- |", ...rows, "");
   else lines.push("No price changed (header or format only).", "");
 
-  const differ = s.overrides.filter((o) => o.modelsDev && !o.agrees);
-  const stale = s.overrides.filter((o) => !o.modelsDev || o.agrees);
-  if (differ.length || stale.length) {
+  const applied = s.overrides.filter((o) => o.status === "applied");
+  const stale = s.overrides.filter((o) => o.status !== "applied");
+  if (applied.length || stale.length) {
     lines.push("### Hand-set prices", "");
-    if (differ.length) {
-      lines.push("`scripts/price-overrides.ts` replaces models.dev's price for these:", "", "| model | models.dev | used | why |", "| --- | --- | --- | --- |");
-      for (const o of differ) lines.push(`| \`${o.id}\` | ${priceCell(o.modelsDev!)} | ${priceCell(o.price)} | ${o.reason} ([source](${o.source})) |`);
+    if (applied.length) {
+      lines.push("`scripts/price-overrides.ts` sets these prices instead of models.dev's:", "", "| model | models.dev | used | why |", "| --- | --- | --- | --- |");
+      for (const o of applied) lines.push(`| \`${o.id}\` | ${o.modelsDev ? priceCell(o.modelsDev) : "not listed"} | ${priceCell(o.price)} | ${o.reason} ([source](${o.source})) |`);
     }
-    for (const o of stale) {
-      const why = o.agrees ? "models.dev now gives the same price" : "models.dev no longer lists it, so its last price is kept anyway";
-      lines.push("", `\`${o.id}\`: ${why}. Remove its entry from \`scripts/price-overrides.ts\`.`);
-    }
+    for (const o of stale) lines.push("", `\`${o.id}\`: ${overrideAdvice(o)}`);
     lines.push("");
   }
 
@@ -420,11 +442,11 @@ export function renderPrBody(s: PrBodySummary, opts: { tests: "pass" | "fail"; r
   else {
     const d = s.crossCheck.disagreements;
     if (d.length) {
-      lines.push(`**${d.length} disagreement${d.length === 1 ? "" : "s"}** (models.dev is used; check the provider's pricing page before merging):`, "", "| model | field | models.dev | LiteLLM |", "| --- | --- | --- | --- |");
+      lines.push(`**${d.length} disagreement${d.length === 1 ? "" : "s"}** (the table's price is used; check the provider's pricing page before merging):`, "", "| model | field | table | LiteLLM |", "| --- | --- | --- | --- |");
       const listed = (v: number | undefined) => (v === undefined ? "not listed" : money(v));
       for (const x of d) lines.push(`| \`${x.id}\` | ${x.field} | ${listed(x.ours)} | ${listed(x.litellm)} |`);
     } else lines.push("No disagreements.");
-    if (s.crossCheck.onlyOurs.length) lines.push("", `Only in models.dev: ${s.crossCheck.onlyOurs.map((id) => `\`${id}\``).join(", ")}`);
+    if (s.crossCheck.onlyOurs.length) lines.push("", `Only in the table: ${s.crossCheck.onlyOurs.map((id) => `\`${id}\``).join(", ")}`);
     if (s.crossCheck.onlyLitellm.length) lines.push("", `Only in LiteLLM: ${s.crossCheck.onlyLitellm.map((id) => `\`${id}\``).join(", ")}`);
   }
   lines.push(

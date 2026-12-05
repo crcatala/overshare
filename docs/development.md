@@ -323,10 +323,16 @@ Claude Code, Codex and Antigravity transcripts record tokens, not cost, so overs
   transcripts keep naming such models, so the generator never removes one: a model the committed table has and
   models.dev no longer lists keeps its committed price, after the line *No longer listed by models.dev* at the end
   of its provider's table. It moves back up if models.dev lists it again. To drop one on purpose, delete its line.
-- **Overrides:** `scripts/price-overrides.ts` holds prices models.dev gets wrong, each with the reason and the
-  provider page it comes from (today: `gemini-2.5-pro`, which models.dev lists at Gemini Flash's rates). The
-  generator writes them in place of models.dev's numbers, and the bot's PR lists each one while models.dev still
-  differs, or says to remove it once models.dev agrees or stops listing the model.
+  Any id that stops coming out of the converter is kept this way, whatever the reason: also a model models.dev
+  renamed or lost the price of, or one a change to the family filters leaves out. A retired `-latest` alias keeps
+  the price of the model it last pointed at. Check the bot PR's retired list for these.
+- **Overrides:** `scripts/price-overrides.ts` holds prices set by hand instead of models.dev's, each with the
+  reason and the provider page it comes from: a price models.dev gets wrong, or one that is right for calls made
+  today but not for older sessions, since the table has one price per model whatever the date of the call. Today
+  that is `gemini-2.5-pro`: since 2026-12-01 Google routes its calls to `gemini-3.8-flash` and bills Flash rates,
+  which models.dev lists, while the sessions before were billed the Pro rates the override keeps. The generator
+  applies overrides to retired models too. The bot's PR lists each override next to models.dev's price, and says
+  to remove one once it changes nothing: models.dev agrees, or the model is retired and the table keeps its price.
 - **Hand-kept:** `SUPPLEMENTAL_PRICES` in `src/pricing.ts`, for models neither source lists (older Claude models)
   or models.dev lacks (the Codex variants such as `gpt-5.1-codex`). The generator refuses to write an id that
   would shadow one of them with different prices.
@@ -354,7 +360,9 @@ fetched. A failed LiteLLM fetch is reported and skipped.
 on Mondays and Thursdays (06:17 UTC) and on demand, and keeps **exactly one PR** open, titled
 `chore(prices): update model price table (checked <date>)`, from the branch `bot/update-prices`
 (`scripts/price-bot.sh`). Each run updates the date in the title and the first line of the body:
-when the PR was last checked, when its prices last changed, and when it was opened.
+when the PR was last checked, when its prices last changed, and when it was opened. The bot rebuilds its
+commit on the base and pushes it again whenever the base moves, so the date the prices last changed is kept on a
+`Prices-Changed:` line in that commit's message and carried over while the table stays the same.
 
 - The source differs from the committed table: it regenerates the table, runs typecheck, build and
   tests, force-pushes `bot/update-prices` and opens the PR or updates the open one. The body lists

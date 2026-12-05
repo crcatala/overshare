@@ -15,7 +15,7 @@ const BRANCH = "bot/update-prices";
 const fresh = fromModelsDev(JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "prices", "models-dev.json"), "utf8")));
 const FRESH_TABLE = renderTable(fresh);
 const STALE_TABLE = FRESH_TABLE.replace('"claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1,', '"claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.2,');
-const SUMMARY = { snapshot: fresh.snapshot, source: "fixture", upToDate: false, added: [], removed: [], changed: [{ id: "claude-sonnet-5-5", fields: { cacheRead: [0.2, 0.1] } }], prices: fresh.prices, crossCheck: { disagreements: [], onlyOurs: [], onlyLitellm: [] } };
+const SUMMARY = { snapshot: fresh.snapshot, source: "fixture", upToDate: false, added: [], removed: [], retired: [], relisted: [], overrides: [], changed: [{ id: "claude-sonnet-5-5", fields: { cacheRead: [0.2, 0.1] } }], prices: fresh.prices, crossCheck: { disagreements: [], onlyOurs: [], onlyLitellm: [] } };
 
 interface Pr {
   number: number;

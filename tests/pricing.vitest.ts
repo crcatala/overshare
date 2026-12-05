@@ -15,7 +15,8 @@ describe("pricing", () => {
     }
     // A dated id falls back to its undated family when only that is listed.
     expect(findPrice("claude-opus-5-5-20260101")).toEqual(opus);
-    expect(findPrice("claude-sonnet-4-5-20250929")).toEqual(ANTHROPIC_PRICES["claude-sonnet-4-5-20250929"]);
+    // Rates, not the table's own entry: a model the table lost would compare undefined with undefined and pass.
+    expect(findPrice("claude-sonnet-4-5-20250929")).toEqual({ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 });
   });
 
   it("has no price for models it does not know, rather than a zero", () => {
@@ -100,8 +101,9 @@ describe("pricing", () => {
     for (const [id, [input, output]] of Object.entries(expected)) expect(findPrice(id), id).toMatchObject({ input, output });
     // 15 + 75 + 1.5*1000/1e3... per million: 10*15 + 50*75 + 1000*1.5 + 200*18.75
     expect(estimateCost("claude-opus-4-1-20250805", usage({ input: 10, output: 50, cacheRead: 1000, cacheWrite: 200 }))).toBeCloseTo((150 + 3750 + 1500 + 3750) / 1e6, 12);
-    // A 4.5 model must not be mistaken for the 4.0 family.
-    expect(findPrice("claude-sonnet-4-5-20250929")).toEqual(ANTHROPIC_PRICES["claude-sonnet-4-5-20250929"]);
+    // A 4.5 model must not be mistaken for the 4.0 family (same rates today, so check that it is its own entry).
+    expect(findPrice("claude-sonnet-4-5-20250929")).toBe(ANTHROPIC_PRICES["claude-sonnet-4-5-20250929"]);
+    expect(ANTHROPIC_PRICES["claude-sonnet-4-5-20250929"]).toEqual({ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 });
   });
 
   it("prices the model the generated Claude Code fixtures use", () => {

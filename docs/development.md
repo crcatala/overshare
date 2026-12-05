@@ -318,6 +318,15 @@ Claude Code, Codex and Antigravity transcripts record tokens, not cost, so overs
   `openai` and `gemini` (`gemini/<id>`) entries. Base rates, tier rates and, for Claude, the 1-hour cache write
   (2x input) are compared and every disagreement is printed, along with models only one source lists. A
   disagreement never fails the run: both sources are community-kept and either can lag, so a person decides.
+- **Retired models are kept:** models.dev lists what can be called today, and drops a model from its provider's
+  entry once the provider shuts it down (a deprecated model it still lists, with `status: "deprecated"`). Old
+  transcripts keep naming such models, so the generator never removes one: a model the committed table has and
+  models.dev no longer lists keeps its committed price, after the line *No longer listed by models.dev* at the end
+  of its provider's table. It moves back up if models.dev lists it again. To drop one on purpose, delete its line.
+- **Overrides:** `scripts/price-overrides.ts` holds prices models.dev gets wrong, each with the reason and the
+  provider page it comes from (today: `gemini-2.5-pro`, which models.dev lists at Gemini Flash's rates). The
+  generator writes them in place of models.dev's numbers, and the bot's PR lists each one while models.dev still
+  differs, or says to remove it once models.dev agrees or stops listing the model.
 - **Hand-kept:** `SUPPLEMENTAL_PRICES` in `src/pricing.ts`, for models neither source lists (older Claude models)
   or models.dev lacks (the Codex variants such as `gpt-5.1-codex`). The generator refuses to write an id that
   would shadow one of them with different prices.
@@ -330,7 +339,7 @@ Nothing else is needed (no pi or Claude Code install), only network access:
 ```bash
 npm run update:prices                          # fetch both sources and rewrite the table
 npm run update:prices -- --check               # exit 1 if the committed table differs from models.dev
-npm run update:prices -- --json summary.json   # also write added/changed/removed models and disagreements as JSON
+npm run update:prices -- --json summary.json   # also write added/changed/retired models, overrides and disagreements as JSON
 npm run update:prices -- --from api.json --litellm litellm.json   # use saved copies instead of fetching
 npm run update:prices -- --no-cross-check      # skip LiteLLM
 ```
@@ -349,7 +358,8 @@ when the PR was last checked, when its prices last changed, and when it was open
 
 - The source differs from the committed table: it regenerates the table, runs typecheck, build and
   tests, force-pushes `bot/update-prices` and opens the PR or updates the open one. The body lists
-  added, changed and removed models, the LiteLLM disagreements, the snapshot date and how to verify.
+  added, changed and newly retired models, the hand-set prices, the LiteLLM disagreements, the snapshot
+  date and how to verify.
   If typecheck or tests fail with the new table, the PR is still opened, marked failing at the top.
 - The source matches the committed table (it reverted, or the PR was merged): it closes the open PR
   and deletes the branch.

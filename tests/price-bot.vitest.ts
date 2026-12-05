@@ -76,9 +76,10 @@ function setup(table = STALE_TABLE) {
   const read = (): State => JSON.parse(readFileSync(stateFile, "utf8"));
   const write = (s: State) => writeFileSync(stateFile, JSON.stringify(s));
 
-  /** One workflow run: a fresh checkout of `base`, then the bot. */
+  /** One workflow run on `TODAY` (2026-11-23 unless given): a fresh checkout of `base`, then the bot. */
   const bot = (cmd: "run" | "report", env: Record<string, string> = {}) => {
     const base = env.BASE ?? "main";
+    const today = env.TODAY ?? "2026-11-23";
     git(work, "checkout", "-q", "-f", base);
     git(work, "reset", "-q", "--hard", `origin/${base}`);
     const output = join(dir, `output-${Date.now()}-${Math.random()}`);
@@ -101,6 +102,8 @@ function setup(table = STALE_TABLE) {
         PRICE_BOT_TESTS: "true",
         NEW_TABLE: join(dir, "fresh.ts"),
         SUMMARY_FILE: join(dir, "summary.json"),
+        PRICE_BOT_TODAY: today,
+        GIT_COMMITTER_DATE: `${today}T06:44:18Z`,
         ...env,
       },
     });
@@ -119,8 +122,9 @@ describe("price bot", { timeout: 60_000 }, () => {
     expect(first.status, first.stderr).toBe(0);
     expect(first.outputs).toMatchObject({ outcome: "opened", tests: "pass" });
     const [pr] = t.read().prs;
-    expect(pr).toMatchObject({ number: 1, state: "open", headRefName: BRANCH, baseRefName: "main", title: "chore(prices): update model price table" });
+    expect(pr).toMatchObject({ number: 1, state: "open", headRefName: BRANCH, baseRefName: "main", title: "chore(prices): update model price table (checked 2026-11-23)" });
     expect(pr!.body).toContain("| `claude-sonnet-5-5` | cacheRead $0.2 → $0.1 |");
+    expect(pr!.body!.split("\n")[0]).toBe("**Last checked 2026-11-23** by [this run](https://example.invalid/runs/1) · prices last changed 2026-11-23 · opened 2026-11-23");
     // The branch holds one commit on top of main with the new table, by the Actions bot.
     const sha = t.remoteBranch();
     expect(git(t.work, "show", `${sha}:src/pricing-data.ts`)).toBe(FRESH_TABLE.trimEnd());
@@ -129,11 +133,22 @@ describe("price bot", { timeout: 60_000 }, () => {
     // The PR and the push use the bot token; nothing else does.
     expect(t.read().calls.filter((c) => c.args[0] === "pr").every((c) => c.token === "bot-token")).toBe(true);
 
-    const second = t.bot("run");
+    const second = t.bot("run", { TODAY: "2026-12-04" });
     expect(second.status, second.stderr).toBe(0);
     expect(second.outputs.outcome).toBe("updated");
     expect(t.read().prs).toHaveLength(1);
     expect(t.remoteBranch()).toBe(sha); // same content: not pushed again, so CI is not re-run for nothing
+    // The title and the top line say when it was last checked; the opened and changed dates stay.
+    const updated = t.read().prs[0]!;
+    expect(updated.title).toBe("chore(prices): update model price table (checked 2026-12-04)");
+    expect(updated.body!.split("\n")[0]).toBe("**Last checked 2026-12-04** by [this run](https://example.invalid/runs/1) · prices last changed 2026-11-23 · opened 2026-11-23");
+
+    // New prices: pushed, so the changed date moves too.
+    writeFileSync(join(t.dir, "fresh.ts"), FRESH_TABLE.replace("cacheRead: 0.1,", "cacheRead: 0.15,"));
+    const third = t.bot("run", { TODAY: "2026-12-07" });
+    expect(third.status, third.stderr).toBe(0);
+    expect(t.remoteBranch()).not.toBe(sha);
+    expect(t.read().prs[0]!.body!.split("\n")[0]).toBe("**Last checked 2026-12-07** by [this run](https://example.invalid/runs/1) · prices last changed 2026-12-07 · opened 2026-11-23");
   });
 
   it("still opens the PR when tests fail with the new table, marked failing", () => {

@@ -35,7 +35,9 @@ if (a === "api") {
   print(jq(opt("--jq"), rows));
 } else if (a === "pr" && b === "create") {
   const number = state.next++;
-  state.prs.push({ number, state: "open", headRefName: opt("--head"), baseRefName: opt("--base"), title: opt("--title"), body: readFileSync(opt("--body-file"), "utf8") });
+  // GitHub stamps the creation time; the stub takes the bot's notion of today.
+  const createdAt = `${process.env.PRICE_BOT_TODAY ?? "2000-01-01"}T06:44:18Z`;
+  state.prs.push({ number, state: "open", headRefName: opt("--head"), baseRefName: opt("--base"), title: opt("--title"), body: readFileSync(opt("--body-file"), "utf8"), createdAt });
   print(`https://github.com/o/r/pull/${number}`);
 } else if (a === "pr" && b === "edit") {
   Object.assign(state.prs.find((p) => p.number === Number(args[2])), { title: opt("--title"), body: readFileSync(opt("--body-file"), "utf8") });

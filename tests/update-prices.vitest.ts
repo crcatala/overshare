@@ -195,10 +195,11 @@ describe("LiteLLM cross-check", () => {
 describe("bot PR body", () => {
   const { prices, snapshot } = fromModelsDev(modelsDev());
   const base = { snapshot, prices, added: [] as string[], removed: [] as string[], changed: [] as { id: string; fields: Record<string, [unknown, unknown]> }[], crossCheck: crossCheck(prices, litellm()) };
-  const opts = { tests: "pass" as const, runUrl: "https://example.invalid/runs/1", base: "main" };
+  const opts = { tests: "pass" as const, runUrl: "https://example.invalid/runs/1", base: "main", dates: { opened: "2026-11-23", changed: "2026-11-26", checked: "2026-12-04" } };
 
   it("lists every added, changed and removed model with its rates and tiers", () => {
     const body = renderPrBody({ ...base, added: ["claude-haiku-5-5"], changed: [{ id: "claude-sonnet-5-5", fields: { cacheRead: [0.2, 0.1] } }], removed: ["claude-old-1"] }, opts);
+    expect(body.startsWith("**Last checked 2026-12-04** by [this run](https://example.invalid/runs/1) · prices last changed 2026-11-26 · opened 2026-11-23\n")).toBe(true);
     expect(body).toContain("snapshot **2026-10-07**");
     expect(body).toContain("| `claude-haiku-5-5` | added | $0.1 / $0.5 / $0.01 / $0.125 | above 100k: $0.5 / $2.5 / $0.05 / $0.625 |");
     expect(body).toContain("| `claude-sonnet-5-5` | cacheRead $0.2 → $0.1 | $2 / $10 / $0.1 / $2.5 |  |");

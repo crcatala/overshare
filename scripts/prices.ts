@@ -299,11 +299,23 @@ export interface PrBodySummary extends TableDiff {
   crossCheckError?: string;
 }
 
+/** Dates (YYYY-MM-DD, UTC) for the line at the top of the bot's PR, so a reader can tell how fresh it is. */
+export interface PrBodyDates {
+  /** When the PR was opened: kept across runs, which update the same PR. */
+  opened: string;
+  /** When the bot last pushed a different table to the branch. */
+  changed: string;
+  /** When the bot last compared the table with models.dev: this run. */
+  checked: string;
+}
+
 /** The body of the bot's "update model price table" PR. */
-export function renderPrBody(s: PrBodySummary, opts: { tests: "pass" | "fail"; runUrl: string; base: string }): string {
+export function renderPrBody(s: PrBodySummary, opts: { tests: "pass" | "fail"; runUrl: string; base: string; dates: PrBodyDates }): string {
   const lines: string[] = [];
   if (opts.tests === "fail") lines.push("> [!WARNING]", "> Typecheck or tests **fail** with this table. See the run log and CI below before merging.", "");
-  lines.push(`Regenerated \`src/pricing-data.ts\` from [models.dev](https://models.dev) (snapshot **${s.snapshot}**) by [this run](${opts.runUrl}). USD per million tokens: input / output / cache read / 5-minute cache write.`, "");
+  const { opened, changed, checked } = opts.dates;
+  lines.push(`**Last checked ${checked}** by [this run](${opts.runUrl}) · prices last changed ${changed} · opened ${opened}`, "");
+  lines.push(`Regenerated \`src/pricing-data.ts\` from [models.dev](https://models.dev) (snapshot **${s.snapshot}**, the newest \`last_updated\` date in its catalog). USD per million tokens: input / output / cache read / 5-minute cache write.`, "");
   const rows: string[] = [];
   for (const id of s.added) rows.push(`| \`${id}\` | added | ${ratesCell(s.prices[id]!)} | ${tiersCell(s.prices[id]!.tiers)} |`);
   for (const c of s.changed) {
@@ -335,7 +347,7 @@ export function renderPrBody(s: PrBodySummary, opts: { tests: "pass" | "fail"; r
     "",
     `Compare the changed rows with the provider's pricing page ([Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI](https://platform.openai.com/docs/pricing), [Google](https://ai.google.dev/gemini-api/docs/pricing)), and if you have local sessions on these models, run \`npm run audit:usage\` on this branch: Claude estimates should sit a little below Claude Code's \`cost-state\`, never above. Prices confirmed against \`cost-state\` are pinned in \`tests/pricing.vitest.ts\`; a failing pin means the source changed one of them.`,
     "",
-    `This PR is kept up to date by \`.github/workflows/update-prices.yml\` (branch \`bot/update-prices\`, base \`${opts.base}\`): each run force-pushes it, and closes it once \`${opts.base}\` has the same prices.`,
+    `This PR is kept up to date by \`.github/workflows/update-prices.yml\` (branch \`bot/update-prices\`, base \`${opts.base}\`): it runs Mondays and Thursdays (06:17 UTC), force-pushes the branch when the prices change, and closes this PR once \`${opts.base}\` has the same prices.`,
   );
   return `${lines.join("\n")}\n`;
 }

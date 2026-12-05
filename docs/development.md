@@ -343,7 +343,9 @@ fetched. A failed LiteLLM fetch is reported and skipped.
 
 `.github/workflows/update-prices.yml` keeps the table current without anyone remembering to. It runs
 on Mondays and Thursdays (06:17 UTC) and on demand, and keeps **exactly one PR** open, titled
-`chore(prices): update model price table`, from the branch `bot/update-prices` (`scripts/price-bot.sh`):
+`chore(prices): update model price table (checked <date>)`, from the branch `bot/update-prices`
+(`scripts/price-bot.sh`). Each run updates the date in the title and the first line of the body:
+when the PR was last checked, when its prices last changed, and when it was opened.
 
 - The source differs from the committed table: it regenerates the table, runs typecheck, build and
   tests, force-pushes `bot/update-prices` and opens the PR or updates the open one. The body lists
